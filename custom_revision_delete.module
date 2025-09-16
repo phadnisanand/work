@@ -1,0 +1,76 @@
+<?php
+
+use Drupal\Core\Batch\BatchBuilder;
+use Drupal\node\Entity\Node;
+
+/**
+ * Triggers the batch job. Call this from Drush eval or a route.
+ */
+function custom_revision_delete_batch_from_csv($csv_path) {
+  if (!file_exists($csv_path)) {
+    \Drupal::messenger()->addError("CSV file not found: $csv_path");
+    return;
+  }
+
+  $rows = array_map('str_getcsv', file($csv_path));
+  // Expecting format: nid, vid
+  $revisions = [];
+  foreach ($rows as $row) {
+    if (isset($row[0], $row[1]) && is_numeric($row[0]) && is_numeric($row[1])) {
+      $revisions[] = ['nid' => $row[0], 'vid' => $row[1]];
+    }
+  }
+
+  if (empty($revisions)) {
+    \Drupal::messenger()->addWarning("No valid revisions found in CSV.");
+    return;
+  }
+
+  // Chunk into batches of 50
+  $chunks = array_chunk($revisions, 50);
+
+  $batch_builder = new BatchBuilder();
+  $batch_builder->setTitle(t('Deleting node revisions from CSV'))
+    ->setFinishCallback('custom_revision_delete_batch_finished');
+
+  foreach ($chunks as $chunk) {
+    $batch_builder->addOperation('custom_revision_delete_batch_process', [$chunk]);
+  }
+
+  batch_set($batch_builder->toArray());
+  return batch_process('admin/content');
+}
+
+/**
+ * Batch operation: delete revisions.
+ */
+function custom_revision_delete_batch_process(array $chunk, &$context) {
+  $storage = \Drupal::entityTypeManager()->getStorage('node');
+
+  foreach ($chunk as $item) {
+    $vid = $item['vid'];
+    $nid = $item['nid'];
+
+    try {
+      if ($revision = $storage->loadRevision($vid)) {
+        $revision->delete();
+        $context['results'][] = "Deleted revision $vid of node $nid";
+      }
+    }
+    catch (\Exception $e) {
+      $context['results'][] = "Failed to delete revision $vid of node $nid: " . $e->getMessage();
+    }
+  }
+}
+
+/**
+ * Batch finished callback.
+ */
+function custom_revision_delete_batch_finished($success, $results, $operations) {
+  if ($success) {
+    \Drupal::messenger()->addStatus(t('Batch finished. @count revisions deleted.', ['@count' => count($results)]));
+  }
+  else {
+    \Drupal::messenger()->addError(t('Batch encountered errors.'));
+  }
+}

@@ -1,0 +1,5 @@
+name: 'Custom Revision Delete CSV'
+type: module
+description: 'Batch job to delete node revisions from CSV in chunks of 50.'
+core_version_requirement: ^9 || ^10
+package: Custom
